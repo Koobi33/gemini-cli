@@ -1649,6 +1649,9 @@ class McpCallableTool implements CallableTool {
   }
 }
 
+// Guards against a server that keeps returning a cursor.
+const MAX_MCP_PROMPT_PAGES = 64;
+
 /**
  * Discovers and logs prompts from a connected MCP client.
  * It retrieves prompt declarations from the client and logs their names.
@@ -1668,14 +1671,26 @@ export async function discoverPrompts(
   try {
     const prompts: Prompt[] = [];
     let cursor: string | undefined;
+    let pages = 0;
     do {
+      if (pages === MAX_MCP_PROMPT_PAGES) {
+        cliConfig.emitMcpDiagnostic(
+          'warning',
+          `Stopped listing prompts from ${mcpServerName} after ${MAX_MCP_PROMPT_PAGES} pages.`,
+          undefined,
+          mcpServerName,
+        );
+        break;
+      }
       const response = await mcpClient.listPrompts(
-        cursor ? { cursor } : {},
+        cursor === undefined ? {} : { cursor },
         options,
       );
+      pages++;
       prompts.push(...response.prompts);
+      // An empty string is a valid cursor; only a missing one ends the list.
       cursor = response.nextCursor ?? undefined;
-    } while (cursor);
+    } while (cursor !== undefined);
     return prompts.map((prompt) => ({
       ...prompt,
       serverName: mcpServerName,

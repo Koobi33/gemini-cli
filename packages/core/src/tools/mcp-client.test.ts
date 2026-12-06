@@ -405,6 +405,48 @@ describe('mcp-client', () => {
       );
     });
 
+    it('should treat an empty nextCursor as another page', async () => {
+      const listPrompts = vi
+        .fn()
+        .mockResolvedValueOnce({ prompts: [{ name: 'first' }], nextCursor: '' })
+        .mockResolvedValueOnce({ prompts: [{ name: 'second' }] });
+      const mockedClient = {
+        getServerCapabilities: vi.fn().mockReturnValue({ prompts: {} }),
+        listPrompts,
+      };
+      const result = await discoverPrompts(
+        'test-server',
+        mockedClient as unknown as ClientLib.Client,
+        MOCK_CONTEXT,
+      );
+      expect(result.map((p) => p.name)).toEqual(['first', 'second']);
+      expect(listPrompts).toHaveBeenNthCalledWith(2, { cursor: '' }, undefined);
+    });
+
+    it('should stop listing prompts after the page cap with a warning', async () => {
+      const listPrompts = vi.fn().mockImplementation(async () => ({
+        prompts: [{ name: `p${listPrompts.mock.calls.length}` }],
+        nextCursor: 'again',
+      }));
+      const mockedClient = {
+        getServerCapabilities: vi.fn().mockReturnValue({ prompts: {} }),
+        listPrompts,
+      };
+      const result = await discoverPrompts(
+        'test-server',
+        mockedClient as unknown as ClientLib.Client,
+        MOCK_CONTEXT,
+      );
+      expect(listPrompts).toHaveBeenCalledTimes(64);
+      expect(result).toHaveLength(64);
+      expect(MOCK_CONTEXT.emitMcpDiagnostic).toHaveBeenCalledWith(
+        'warning',
+        expect.stringContaining('after 64 pages'),
+        undefined,
+        'test-server',
+      );
+    });
+
     it('should not discover tools if server does not support them', async () => {
       const mockedClient = {
         connect: vi.fn(),
