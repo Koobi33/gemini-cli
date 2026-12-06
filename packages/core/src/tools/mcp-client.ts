@@ -1666,8 +1666,17 @@ export async function discoverPrompts(
   if (mcpClient.getServerCapabilities()?.prompts == null) return [];
 
   try {
-    const response = await mcpClient.listPrompts({}, options);
-    return response.prompts.map((prompt) => ({
+    const prompts: Prompt[] = [];
+    let cursor: string | undefined;
+    do {
+      const response = await mcpClient.listPrompts(
+        cursor ? { cursor } : {},
+        options,
+      );
+      prompts.push(...response.prompts);
+      cursor = response.nextCursor ?? undefined;
+    } while (cursor);
+    return prompts.map((prompt) => ({
       ...prompt,
       serverName: mcpServerName,
       invoke: (params: Record<string, unknown>) =>

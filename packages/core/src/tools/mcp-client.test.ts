@@ -376,6 +376,35 @@ describe('mcp-client', () => {
       expect(MOCK_CONTEXT.emitMcpDiagnostic).not.toHaveBeenCalled();
     });
 
+    it('should follow nextCursor when discovering prompts', async () => {
+      const listPrompts = vi
+        .fn()
+        .mockResolvedValueOnce({
+          prompts: [{ name: 'first', description: 'page 1' }],
+          nextCursor: 'page-2',
+        })
+        .mockResolvedValueOnce({
+          prompts: [{ name: 'second', description: 'page 2' }],
+        });
+      const mockedClient = {
+        getServerCapabilities: vi.fn().mockReturnValue({ prompts: {} }),
+        listPrompts,
+      };
+      const result = await discoverPrompts(
+        'test-server',
+        mockedClient as unknown as ClientLib.Client,
+        MOCK_CONTEXT,
+      );
+      expect(result.map((p) => p.name)).toEqual(['first', 'second']);
+      expect(listPrompts).toHaveBeenCalledTimes(2);
+      expect(listPrompts).toHaveBeenNthCalledWith(1, {}, undefined);
+      expect(listPrompts).toHaveBeenNthCalledWith(
+        2,
+        { cursor: 'page-2' },
+        undefined,
+      );
+    });
+
     it('should not discover tools if server does not support them', async () => {
       const mockedClient = {
         connect: vi.fn(),
