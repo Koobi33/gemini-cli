@@ -322,6 +322,7 @@ export interface OAuthProtectedResourceMetadata {
   authorization_servers?: string[];
   bearer_methods_supported?: string[];
   resource_documentation?: string;
+  scopes_supported?: string[];
   resource_signing_alg_values_supported?: string[];
   resource_encryption_alg_values_supported?: string[];
   resource_encryption_enc_values_supported?: string[];
@@ -726,7 +727,7 @@ export class OAuthUtils {
               authServerMetadata.registration_endpoint,
             );
           }
-          return config;
+          return this.selectScopes(config, resourceMetadata);
         }
       }
 
@@ -787,6 +788,44 @@ export class OAuthUtils {
       return match[1] || match[2] || null;
     }
     return null;
+  }
+
+  /**
+   * Extract the first `scope` auth-param from a WWW-Authenticate header (MCP
+   * servers send a single Bearer challenge).
+   * Quoted values are skipped while scanning, so `scope=` inside another
+   * parameter (for example error_description) is not picked up.
+   *
+   * @param header The WWW-Authenticate header value
+   * @returns The challenge scopes, or null if the header has none
+   */
+  static parseWWWAuthenticateScope(header: string): string[] | null {
+    const param = /([A-Za-z0-9_.-]+)\s*=\s*(?:"((?:[^"\\]|\\.)*)"|([^\s,]*))/g;
+    for (const m of header.matchAll(param)) {
+      if (m[1].toLowerCase() !== 'scope') continue;
+      const value = m[2] !== undefined ? m[2].replace(/\\(.)/g, '$1') : m[3];
+      const scopes = value.split(/\s+/).filter(Boolean);
+      return scopes.length ? scopes : null;
+    }
+    return null;
+  }
+
+  /**
+   * MCP authorization spec, Scope Selection Strategy: the challenge scope is
+   * authoritative, then the protected resource's scopes_supported. The
+   * authorization server's scopes_supported stays as the last fallback (the
+   * spec says omit) so servers without PRM scopes keep working as before.
+   */
+  private static selectScopes(
+    config: MCPOAuthConfig,
+    resourceMetadata: OAuthProtectedResourceMetadata | null | undefined,
+    challengeScopes?: string[] | null,
+  ): MCPOAuthConfig {
+    if (challengeScopes?.length) return { ...config, scopes: challengeScopes };
+    if (resourceMetadata?.scopes_supported?.length) {
+      return { ...config, scopes: resourceMetadata.scopes_supported };
+    }
+    return config;
   }
 
   /**
@@ -862,7 +901,11 @@ export class OAuthUtils {
     );
 
     if (authServerMetadata) {
-      return this.metadataToOAuthConfig(authServerMetadata);
+      return this.selectScopes(
+        this.metadataToOAuthConfig(authServerMetadata),
+        resourceMetadata,
+        this.parseWWWAuthenticateScope(wwwAuthenticate),
+      );
     }
 
     return null;

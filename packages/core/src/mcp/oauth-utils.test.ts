@@ -436,6 +436,28 @@ describe('OAuthUtils', () => {
       });
     });
 
+    it('should prefer the protected resource scopes_supported over the authorization server scopes', async () => {
+      mockFetch
+        .mockResolvedValueOnce({
+          ok: true,
+          json: () =>
+            Promise.resolve({
+              ...mockResourceMetadata,
+              scopes_supported: ['mcp:read'],
+            }),
+        })
+        .mockResolvedValueOnce({
+          ok: true,
+          json: () => Promise.resolve(mockAuthServerMetadata),
+        });
+
+      const config = await OAuthUtils.discoverOAuthConfig(
+        'https://example.com/mcp',
+      );
+
+      expect(config?.scopes).toEqual(['mcp:read']);
+    });
+
     it('should throw error when resource metadata does not match server URL', async () => {
       mockFetch.mockResolvedValueOnce({
         ok: true,
@@ -746,6 +768,30 @@ describe('OAuthUtils', () => {
     });
   });
 
+  describe('parseWWWAuthenticateScope', () => {
+    it.each([
+      [
+        'Bearer resource_metadata="https://x/prm", scope="mcp:read mcp:write"',
+        ['mcp:read', 'mcp:write'],
+      ],
+      [
+        'Bearer scope=mcp:read, resource_metadata="https://x/prm"',
+        ['mcp:read'],
+      ],
+      [
+        'Bearer error="insufficient_scope", error_description="need scope=admin", scope="files:write"',
+        ['files:write'],
+      ],
+      ['Bearer realm="x scope=evil", scope="mcp:read"', ['mcp:read']],
+      ['Bearer Scope = "a b"', ['a', 'b']],
+      ['Bearer xscope=a', null],
+      ['Bearer resource_metadata="https://x/prm"', null],
+      ['Bearer scope=""', null],
+    ])('should parse %s', (header, expected) => {
+      expect(OAuthUtils.parseWWWAuthenticateScope(header)).toEqual(expected);
+    });
+  });
+
   describe('parseWWWAuthenticateHeader', () => {
     it('should parse resource metadata URI from WWW-Authenticate header', () => {
       const header =
@@ -770,6 +816,41 @@ describe('OAuthUtils', () => {
       token_endpoint: 'https://auth.example.com/token',
       scopes_supported: ['read', 'write'],
     };
+
+    it.each([
+      [
+        'the challenge scope over resource and server scopes',
+        'Bearer resource_metadata="https://example.com/.well-known/oauth-protected-resource", scope="mcp:read"',
+        ['mcp:read'],
+      ],
+      [
+        'the protected resource scopes_supported when the challenge has no scope',
+        'Bearer resource_metadata="https://example.com/.well-known/oauth-protected-resource"',
+        ['mcp:read', 'mcp:write'],
+      ],
+    ])('should select %s', async (_label, header, expectedScopes) => {
+      mockFetch
+        .mockResolvedValueOnce({
+          ok: true,
+          json: () =>
+            Promise.resolve({
+              resource: 'https://example.com',
+              authorization_servers: ['https://auth.example.com'],
+              scopes_supported: ['mcp:read', 'mcp:write'],
+            }),
+        })
+        .mockResolvedValueOnce({
+          ok: true,
+          json: () => Promise.resolve(mockAuthServerMetadata),
+        });
+
+      const result = await OAuthUtils.discoverOAuthFromWWWAuthenticate(
+        header,
+        'https://example.com',
+      );
+
+      expect(result?.scopes).toEqual(expectedScopes);
+    });
 
     it('should accept equivalent root resources with and without trailing slash', async () => {
       mockFetch
